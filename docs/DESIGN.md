@@ -32,7 +32,9 @@ encryption code.** These two libraries are the one tested implementation, follow
 - **Keys are kept in memory for a few minutes** and never written to disk or logs.
 - **Encryption is AES-256-GCM** from the language's built-in crypto, with a fresh random nonce for every value.
 - **One stored format**, the same in both languages, carrying everything needed to decrypt: a format version, the
-  owner type and id, the key version, the nonce, the ciphertext and the authentication tag.
+  algorithm, the owner type and id, the key version, the nonce, the ciphertext and the authentication tag.
+  Recording the algorithm and key version keeps the format **crypto-agile** (platform decision D59): algorithms
+  can be replaced later without breaking existing data.
 - **A destroyed key** (after a deletion request) gives a clear "key destroyed" error, which services treat as
   "this data has been deleted", never as a crash.
 
