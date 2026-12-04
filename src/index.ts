@@ -17,4 +17,4 @@ export {
 export type { Header, Owner, OwnerType, ParsedValue } from './format.js';
 export { DecryptError, decryptValueWithKey, decryptWithKey, encryptWithKey } from './crypto.js';
 export { KmsClientError, createKmsClient } from './client.js';
-export type { KmsClient, KmsClientOptions, KmsErrorCode } from './client.js';
+export type { KeyStatus, KmsClient, KmsClientOptions, KmsErrorCode } from './client.js';

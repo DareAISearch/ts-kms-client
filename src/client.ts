@@ -37,6 +37,14 @@ export interface KmsClientOptions {
   now?: () => number;
 }
 
+/** Where a key is in its life (kms-service docs/DESIGN.md, "Destroy"). */
+export interface KeyStatus {
+  status: 'active' | 'destroying' | 'destroyed';
+  /** While destroying: when the key is destroyed for good (ISO 8601). */
+  destroyAfter: string | null;
+  destroyedAt: string | null;
+}
+
 export interface KmsClient {
   /** Creates the owner's key in kms-service if it does not exist yet; asking twice is safe. */
   ensureKey(owner: Owner, businessId: string): Promise<void>;
@@ -44,6 +52,15 @@ export interface KmsClient {
   encrypt(owner: Owner, plaintext: string): Promise<string>;
   /** Decrypts a value with the key version it names. */
   decrypt(value: string): Promise<string>;
+  /**
+   * Starts destroying the owner's key: it is locked at once (nothing more can be decrypted) and destroyed for good
+   * after kms-service's cancellation window. Asking again keeps the original date. Needs `can_destroy`.
+   */
+  destroy(owner: Owner, reason: string): Promise<KeyStatus>;
+  /** Cancels a destruction inside the window. Fails with key_destroyed once it is too late. */
+  cancelDestroy(owner: Owner): Promise<KeyStatus>;
+  /** The key's state. */
+  status(owner: Owner): Promise<KeyStatus>;
   /** Drops the owner's keys from memory (for example after a deletion request). */
   forget(owner: Owner): void;
 }
@@ -107,6 +124,30 @@ export function createKmsClient(options: KmsClientOptions): KmsClient {
               : 'kms_unavailable';
     throw new KmsClientError(code, `kms-service answered ${response.status}`, response.status);
   }
+
+  async function keyStatus(response: Response): Promise<KeyStatus> {
+    let body: { status?: unknown; destroy_after?: unknown; destroyed_at?: unknown };
+    try {
+      body = (await response.json()) as typeof body;
+    } catch {
+      throw new KmsClientError('bad_response', 'kms-service sent an unreadable answer');
+    }
+    const status = body.status;
+    if (status !== 'active' && status !== 'destroying' && status !== 'destroyed') {
+      throw new KmsClientError('bad_response', 'kms-service sent an unexpected key status');
+    }
+    const at = (v: unknown) => (typeof v === 'string' ? v : null);
+    return { status, destroyAfter: at(body.destroy_after), destroyedAt: at(body.destroyed_at) };
+  }
+
+  function forget(owner: Owner): void {
+    const prefix = ownerKey(owner);
+    for (const id of cache.keys()) {
+      if (id === prefix || id.startsWith(`${prefix}#`)) cache.delete(id);
+    }
+  }
+
+  const keyPath = (owner: Owner) => `/v1/keys/${owner.type}/${encodeURIComponent(owner.id)}`;
 
   async function fetchKey(owner: Owner, version?: number): Promise<CachedKey> {
     const base = `/v1/keys/${owner.type}/${encodeURIComponent(owner.id)}`;
@@ -174,11 +215,25 @@ export function createKmsClient(options: KmsClientOptions): KmsClient {
       return decryptWithKey(key, parsed);
     },
 
-    forget(owner) {
-      const prefix = ownerKey(owner);
-      for (const id of cache.keys()) {
-        if (id === prefix || id.startsWith(`${prefix}#`)) cache.delete(id);
-      }
+    async destroy(owner, reason) {
+      assertOwner(owner);
+      const status = await keyStatus(
+        await request('POST', `${keyPath(owner)}/destroy`, { reason }),
+      );
+      forget(owner);
+      return status;
     },
+
+    async cancelDestroy(owner) {
+      assertOwner(owner);
+      return keyStatus(await request('POST', `${keyPath(owner)}/cancel-destroy`));
+    },
+
+    async status(owner) {
+      assertOwner(owner);
+      return keyStatus(await request('GET', `${keyPath(owner)}/status`));
+    },
+
+    forget,
   };
 }

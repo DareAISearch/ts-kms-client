@@ -144,4 +144,94 @@ describe('createKmsClient', () => {
       },
     });
   });
+
+  describe('destroying a key', () => {
+    const person: Owner = { type: 'person', id: '0190a6b8-7c2d-7e11-8f3a-4b5c6d7e8f91' };
+    const answer = (status: string, destroyAfter: string | null = null) =>
+      Response.json({
+        owner_type: 'person',
+        owner_id: person.id,
+        status,
+        current_version: 1,
+        destroy_after: destroyAfter,
+        destroyed_at: null,
+      });
+
+    it('destroy starts the window, sends the reason, and forgets the key from memory', async () => {
+      let keyRequests = 0;
+      const calls: { method: string; url: string; body?: unknown }[] = [];
+      const kms = createKmsClient({
+        baseUrl: 'http://kms.test',
+        getToken: async () => 't',
+        fetch: (async (input: string | URL | Request, init?: RequestInit) => {
+          const url = String(input);
+          calls.push({
+            method: init?.method ?? 'GET',
+            url,
+            ...(init?.body ? { body: JSON.parse(String(init.body)) } : {}),
+          });
+          if (url.endsWith('/destroy')) {
+            return new Response(
+              JSON.stringify({ status: 'destroying', destroy_after: '2027-01-03T00:00:00.000Z' }),
+              { status: 202 },
+            );
+          }
+          keyRequests += 1;
+          return Response.json({
+            owner_type: 'person',
+            owner_id: person.id,
+            version: 1,
+            algorithm: 'A256GCM',
+            key: Buffer.alloc(32, 3).toString('base64'),
+          });
+        }) as typeof fetch,
+      });
+      await kms.encrypt(person, 'Priya');
+      expect(await kms.destroy(person, 'retention')).toEqual({
+        status: 'destroying',
+        destroyAfter: '2027-01-03T00:00:00.000Z',
+        destroyedAt: null,
+      });
+      expect(calls[1]).toEqual({
+        method: 'POST',
+        url: `http://kms.test/v1/keys/person/${person.id}/destroy`,
+        body: { reason: 'retention' },
+      });
+      await kms.encrypt(person, 'again');
+      expect(keyRequests).toBe(2);
+    });
+
+    it('cancelDestroy and status ask kms-service', async () => {
+      const urls: string[] = [];
+      const kms = createKmsClient({
+        baseUrl: 'http://kms.test',
+        getToken: async () => 't',
+        fetch: (async (input: string | URL | Request, init?: RequestInit) => {
+          urls.push(`${init?.method ?? 'GET'} ${String(input)}`);
+          return answer('active');
+        }) as typeof fetch,
+      });
+      expect((await kms.cancelDestroy(person)).status).toBe('active');
+      expect((await kms.status(person)).status).toBe('active');
+      expect(urls).toEqual([
+        `POST http://kms.test/v1/keys/person/${person.id}/cancel-destroy`,
+        `GET http://kms.test/v1/keys/person/${person.id}/status`,
+      ]);
+    });
+
+    it('too late to cancel is key_destroyed; an odd answer is bad_response', async () => {
+      const gone = createKmsClient({
+        baseUrl: 'http://kms.test',
+        getToken: async () => 't',
+        fetch: (async () => new Response('{}', { status: 410 })) as typeof fetch,
+      });
+      await expect(gone.cancelDestroy(person)).rejects.toMatchObject({ code: 'key_destroyed' });
+      const odd = createKmsClient({
+        baseUrl: 'http://kms.test',
+        getToken: async () => 't',
+        fetch: (async () => answer('melted')) as typeof fetch,
+      });
+      await expect(odd.status(person)).rejects.toMatchObject({ code: 'bad_response' });
+    });
+  });
 });

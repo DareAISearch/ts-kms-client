@@ -23,6 +23,9 @@ encryption code.** These two libraries are the one tested implementation, follow
 | `ensureKey(owner, businessId)` | Creates the owner's key in kms-service if it does not exist yet (asking twice is safe) |
 | `encrypt(owner, value)` | Encrypts a value with the owner's current key and returns one self-describing string |
 | `decrypt(value)` | Reads which key version the value needs, gets it, and returns the original value |
+| `destroy(owner, reason)` | Starts destroying the owner's key: locked at once, destroyed for good after kms-service's 30-day window; also drops it from memory. Needs `can_destroy`. |
+| `cancelDestroy(owner)` | Cancels inside the window (`key_destroyed` once it is too late) |
+| `status(owner)` | `{ status: 'active' \| 'destroying' \| 'destroyed', destroyAfter, destroyedAt }` |
 | `forget(owner)` | Drops the owner's keys from memory |
 
 `owner` is `{ type: 'client' | 'person', id }`. Errors are `KmsClientError` with a `code`: `key_not_found`,
