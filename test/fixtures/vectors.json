@@ -1,0 +1,35 @@
+{
+  "description": "Shared test vectors for ts-kms-client and py-kms-client (format kms1, AES-256-GCM, header as AAD). Computed independently of the libraries with Node crypto; never regenerate them with a library.",
+  "vectors": [
+    {
+      "name": "ascii",
+      "owner_type": "client",
+      "owner_id": "0190a6b8-7c2d-7e11-8f3a-4b5c6d7e8f90",
+      "key_version": 1,
+      "key_hex": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+      "nonce_hex": "000102030405060708090a0b",
+      "plaintext": "Prompt ranking for Kapiva",
+      "expected": "kms1.A256GCM.client.0190a6b8-7c2d-7e11-8f3a-4b5c6d7e8f90.1.AAECAwQFBgcICQoL.F3C5drWR4mnsL_zi345YC-ykp3-RCzYKWYeyrIo2Jw3zo0HPu0fPjoE"
+    },
+    {
+      "name": "unicode",
+      "owner_type": "person",
+      "owner_id": "0190a6b8-7c2d-7e11-8f3a-4b5c6d7e8f91",
+      "key_version": 3,
+      "key_hex": "ffeeddccbbaa99887766554433221100ffeeddccbbaa99887766554433221100",
+      "nonce_hex": "a0a1a2a3a4a5a6a7a8a9aaab",
+      "plaintext": "नमस्ते, Rahul — ₹50,000",
+      "expected": "kms1.A256GCM.person.0190a6b8-7c2d-7e11-8f3a-4b5c6d7e8f91.3.oKGio6Slpqeoqaqr.IscTMNwjL5ifktN2HQgruR2tA76S9FXOlGnbjBoByNZOkim4UKejGVq92G2UrzhcENpWN-zY5Q"
+    },
+    {
+      "name": "empty",
+      "owner_type": "client",
+      "owner_id": "0190a6b8-7c2d-7e11-8f3a-4b5c6d7e8f92",
+      "key_version": 12,
+      "key_hex": "1111111111111111111111111111111111111111111111111111111111111111",
+      "nonce_hex": "0f0e0d0c0b0a090807060504",
+      "plaintext": "",
+      "expected": "kms1.A256GCM.client.0190a6b8-7c2d-7e11-8f3a-4b5c6d7e8f92.12.Dw4NDAsKCQgHBgUE.ckLhefgHMnc0s4rE-3Pebw"
+    }
+  ]
+}

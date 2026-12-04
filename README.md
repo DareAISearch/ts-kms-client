@@ -4,7 +4,7 @@ Shared TypeScript library for DareAISearch services to encrypt and decrypt clien
 [kms-service](https://github.com/DareAISearch/kms-service). It uses the same stored format as
 [py-kms-client](https://github.com/DareAISearch/py-kms-client), so data is readable across languages.
 
-**Status:** not built yet. Design: [docs/DESIGN.md](docs/DESIGN.md).
+**Status:** built. Design: [docs/DESIGN.md](docs/DESIGN.md).
 
 ## Develop
 
