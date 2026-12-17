@@ -1,6 +1,6 @@
 {
   "name": "ts-kms-client",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Shared TypeScript library for DareAISearch services to encrypt and decrypt client and personal data with keys from kms-service.",
   "type": "module",
   "license": "ISC",

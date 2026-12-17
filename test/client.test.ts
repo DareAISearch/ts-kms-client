@@ -1,5 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import { createKmsClient, KmsClientError, type Owner } from '../src/index.js';
+import {
+  createKmsClient,
+  DecryptError,
+  FormatError,
+  KmsClientError,
+  type Owner,
+} from '../src/index.js';
 
 const owner: Owner = { type: 'client', id: '0190a6b8-7c2d-7e11-8f3a-4b5c6d7e8f90' };
 
@@ -232,6 +238,174 @@ describe('createKmsClient', () => {
         fetch: (async () => answer('melted')) as typeof fetch,
       });
       await expect(odd.status(person)).rejects.toMatchObject({ code: 'bad_response' });
+    });
+  });
+
+  describe('decryptFor', () => {
+    it('decrypts a value of the expected owner', async () => {
+      const kms = client(fakeKms());
+      const value = await kms.encrypt(owner, 'Example Co');
+      expect(await kms.decryptFor(owner, value)).toBe('Example Co');
+    });
+
+    it("refuses another owner's value before asking kms-service for any key", async () => {
+      const fake = fakeKms();
+      const kms = client(fake);
+      const value = await kms.encrypt(owner, 'Example Co');
+      const calls = fake.calls.length;
+      const other: Owner = { type: 'client', id: '0190a6b8-7c2d-7e11-8f3a-4b5c6d7e8f99' };
+      await expect(kms.decryptFor(other, value)).rejects.toBeInstanceOf(DecryptError);
+      await expect(kms.decryptFor({ type: 'person', id: owner.id }, value)).rejects.toBeInstanceOf(
+        DecryptError,
+      );
+      expect(fake.calls).toHaveLength(calls);
+      // Another spelling of the same uuid is the same owner.
+      expect(await kms.decryptFor({ type: 'client', id: owner.id.toUpperCase() }, value)).toBe(
+        'Example Co',
+      );
+      // Plain decrypt keeps trusting the header, as before.
+      expect(await kms.decrypt(value)).toBe('Example Co');
+    });
+  });
+
+  describe('compact values', () => {
+    const context = 'analytics.words.term.42';
+
+    it('encrypt with the current key and decrypt with the version they name', async () => {
+      const fake = fakeKms({
+        versions: { 1: Buffer.alloc(32, 1), 2: Buffer.alloc(32, 2) },
+        current: 1,
+      });
+      const kms = client(fake);
+      const old = await kms.encryptCompact(owner, 'best running shoes', context);
+      fake.state.current = 2;
+      kms.forget(owner);
+      const fresh = await kms.encryptCompact(owner, Buffer.from([1, 2, 3]), context);
+      expect(fresh.readUInt32BE(1)).toBe(2);
+      expect((await kms.decryptCompact(owner, old, context)).toString('utf8')).toBe(
+        'best running shoes',
+      );
+      expect([...(await kms.decryptCompact(owner, fresh, context))]).toEqual([1, 2, 3]);
+    });
+
+    it('refuse another owner or context', async () => {
+      const kms = client(fakeKms());
+      const blob = await kms.encryptCompact(owner, 'secret', context);
+      const other: Owner = { type: 'client', id: '0190a6b8-7c2d-7e11-8f3a-4b5c6d7e8f99' };
+      await expect(kms.decryptCompact(other, blob, context)).rejects.toBeInstanceOf(DecryptError);
+      await expect(
+        kms.decryptCompact(owner, blob, 'analytics.words.term.43'),
+      ).rejects.toBeInstanceOf(DecryptError);
+    });
+  });
+
+  describe('fingerprints', () => {
+    const v1 = Buffer.from(
+      '000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f',
+      'hex',
+    );
+
+    it('use key version 1 even when a newer key is current, and match the shared vector', async () => {
+      const fake = fakeKms({ versions: { 1: v1, 2: Buffer.alloc(32, 2) }, current: 2 });
+      const kms = client(fake);
+      const fp = await kms.fingerprinter(owner);
+      // From test/fixtures/words-v1.json, "ascii term".
+      expect(fp('best running shoes').toString('hex')).toBe('26a1a2fcc22aab9c1f140ab1ee7b5b6c');
+      expect(fp.uuid('best running shoes')).toBe('26a1a2fc-c22a-ab9c-1f14-0ab1ee7b5b6c');
+      expect((await kms.fingerprint(owner, 'example co')).toString('hex')).toBe(
+        '142ecbc65938fb185d067f716f32afaa',
+      );
+      expect(fake.calls.map((c) => c.url)).toEqual([
+        `http://kms.test/v1/keys/client/${owner.id}/versions/1`,
+      ]);
+    });
+
+    it('take a purpose, and each purpose gives different fingerprints', async () => {
+      const kms = client(fakeKms({ versions: { 1: v1 } }));
+      const urls = await kms.fingerprint(owner, 'best running shoes', 'urls-v1');
+      expect(urls.toString('hex')).not.toBe('26a1a2fcc22aab9c1f140ab1ee7b5b6c');
+      await expect(kms.fingerprinter(owner, 'Not.Valid')).rejects.toBeInstanceOf(FormatError);
+    });
+
+    it('keep the derived key for the cache time, and forget() drops it', async () => {
+      const fake = fakeKms({ versions: { 1: v1 } });
+      let time = 0;
+      const kms = client(fake, () => time);
+      const first = await kms.fingerprinter(owner);
+      expect(await kms.fingerprinter(owner)).toBe(first);
+      expect(fake.calls).toHaveLength(1);
+      kms.forget(owner);
+      const second = await kms.fingerprinter(owner);
+      expect(second).not.toBe(first);
+      expect(fake.calls).toHaveLength(2);
+      time = 5 * 60_000 + 1;
+      expect(await kms.fingerprinter(owner)).not.toBe(second);
+      expect(fake.calls).toHaveLength(3);
+      // Same key, same fingerprints, however often it is derived.
+      expect(first('x').equals(second('x'))).toBe(true);
+    });
+
+    it('give one fingerprint per owner whatever the id spelling, and forget() drops every spelling', async () => {
+      const fake = fakeKms({ versions: { 1: v1 } });
+      const kms = client(fake);
+      const upper: Owner = { type: 'client', id: owner.id.toUpperCase() };
+      const fp = await kms.fingerprinter(upper);
+      expect(fp('best running shoes').toString('hex')).toBe('26a1a2fcc22aab9c1f140ab1ee7b5b6c');
+      expect(await kms.fingerprinter(owner)).toBe(fp);
+      expect(fake.calls).toHaveLength(1);
+      kms.forget(owner);
+      await kms.fingerprinter(upper);
+      expect(fake.calls).toHaveLength(2);
+    });
+
+    it('do not keep a key that arrives after forget() ran', async () => {
+      const fake = fakeKms({ versions: { 1: v1 } });
+      let release!: () => void;
+      const gate = new Promise<void>((resolve) => (release = resolve));
+      const slow = (async (input: string | URL | Request, init?: RequestInit) => {
+        await gate;
+        return fake.fetchImpl(input, init);
+      }) as typeof fetch;
+      const kms = createKmsClient({
+        baseUrl: 'http://kms.test',
+        getToken: async () => 'token-123',
+        fetch: slow,
+        now: () => 0,
+      });
+      const pending = kms.fingerprinter(owner);
+      const pendingKey = kms.encrypt(owner, 'Example Co');
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      kms.forget(owner);
+      release();
+      // The callers that asked before the forget still get their answer...
+      await pending;
+      await pendingKey;
+      expect(fake.calls).toHaveLength(2);
+      // ...but nothing was kept: both keys are fetched again.
+      await kms.fingerprinter(owner);
+      await kms.encrypt(owner, 'Example Co');
+      expect(fake.calls).toHaveLength(4);
+    });
+
+    it('expire with the key they were derived from, not later', async () => {
+      const fake = fakeKms({ versions: { 1: v1 } });
+      let time = 0;
+      const kms = client(fake, () => time);
+      // Key version 1 is fetched and cached at time 0, for 5 minutes.
+      await kms.decryptFor(owner, await kms.encrypt(owner, 'Example Co'));
+      expect(fake.calls).toHaveLength(1);
+      // The fingerprinter derived at 4 minutes reuses that key, so it lasts until 5 minutes too.
+      time = 4 * 60_000;
+      const first = await kms.fingerprinter(owner);
+      expect(fake.calls).toHaveLength(1);
+      time = 5 * 60_000 + 1;
+      expect(await kms.fingerprinter(owner)).not.toBe(first);
+      expect(fake.calls).toHaveLength(2);
+    });
+
+    it('fail like other key requests when key version 1 is destroyed', async () => {
+      const kms = client(fakeKms({ status: 410 }));
+      await expect(kms.fingerprinter(owner)).rejects.toMatchObject({ code: 'key_destroyed' });
     });
   });
 });

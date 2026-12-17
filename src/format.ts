@@ -48,6 +48,22 @@ export function assertOwner(owner: Owner): void {
   }
 }
 
+/**
+ * The owner id as it goes into derived keys, compact AADs and cache keys: lower-case. kms-service stores owner
+ * ids as uuids, so "ABC..." and "abc..." fetch the same key; without one spelling, the same word would get a
+ * different fingerprint (and a compact value would stop decrypting) depending on where the id was copied from.
+ */
+export function canonicalOwnerId(id: string): string {
+  return id.toLowerCase();
+}
+
+/** Refuses strings that are not valid Unicode (lone surrogates), which have no exact UTF-8 form. */
+export function assertWellFormed(value: string): void {
+  if (!value.isWellFormed()) {
+    throw new FormatError('value is not well-formed Unicode (lone surrogate)');
+  }
+}
+
 export function buildHeader({ owner, keyVersion }: Header): string {
   assertOwner(owner);
   if (!Number.isSafeInteger(keyVersion) || keyVersion < 1) {
