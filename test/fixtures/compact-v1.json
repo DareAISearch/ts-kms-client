@@ -1,0 +1,65 @@
+{
+  "description": "Shared test vectors for the compact format (ts-kms-client and py-kms-client): byte 0x01, key version as 4-byte unsigned big-endian, 12-byte nonce, AES-256-GCM ciphertext + 16-byte tag; AAD = UTF-8 of \"kms1c.A256GCM.<owner type>.<owner id>.<key version>.<context>\". Plaintext is plaintext_utf8 as UTF-8, or plaintext_hex as bytes. Computed independently of the libraries with Node crypto; never regenerate them with a library. The owner id is lower-cased before it goes into the AAD (see the 'upper-case owner id' vector, which decrypts the 'ascii word' bytes). A string plaintext that is not well-formed Unicode (a lone surrogate) must be refused.",
+  "vectors": [
+    {
+      "name": "ascii word",
+      "owner_type": "client",
+      "owner_id": "0190a6b8-7c2d-7e11-8f3a-4b5c6d7e8f90",
+      "key_version": 1,
+      "key_hex": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+      "nonce_hex": "000102030405060708090a0b",
+      "context": "analytics.words.term.4f2a",
+      "plaintext_utf8": "best running shoes",
+      "aad": "kms1c.A256GCM.client.0190a6b8-7c2d-7e11-8f3a-4b5c6d7e8f90.1.analytics.words.term.4f2a",
+      "expected_hex": "0100000001000102030405060708090a0b2567a56fe597b775e328f9ec919a1002e6a5f5cd54b2b83f9a81b59df707a32ec59d"
+    },
+    {
+      "name": "unicode, later key version",
+      "owner_type": "client",
+      "owner_id": "0190a6b8-7c2d-7e11-8f3a-4b5c6d7e8f91",
+      "key_version": 7,
+      "key_hex": "ffeeddccbbaa99887766554433221100ffeeddccbbaa99887766554433221100",
+      "nonce_hex": "a0a1a2a3a4a5a6a7a8a9aaab",
+      "context": "analytics.words.label.Example Co",
+      "plaintext_utf8": "जूते — ₹500",
+      "aad": "kms1c.A256GCM.client.0190a6b8-7c2d-7e11-8f3a-4b5c6d7e8f91.7.analytics.words.label.Example Co",
+      "expected_hex": "0100000007a0a1a2a3a4a5a6a7a8a9aaab22c72730dd0f2f988392d37cdd4e0fcd98c8ad27f5a50d82120e5f6c332f93515b04f331946bb7"
+    },
+    {
+      "name": "binary, large version",
+      "owner_type": "person",
+      "owner_id": "0190a6b8-7c2d-7e11-8f3a-4b5c6d7e8f92",
+      "key_version": 65537,
+      "key_hex": "1111111111111111111111111111111111111111111111111111111111111111",
+      "nonce_hex": "ffffffffffffffffffffffff",
+      "context": "archive/0190a6b8/gsc/2026-11.json.gz",
+      "plaintext_hex": "1f8b0800000000000003cb48cdc9c90700860a103605000000",
+      "aad": "kms1c.A256GCM.person.0190a6b8-7c2d-7e11-8f3a-4b5c6d7e8f92.65537.archive/0190a6b8/gsc/2026-11.json.gz",
+      "expected_hex": "0100010001fffffffffffffffffffffffff5333159d7a5e05530c457ca3f4889737ccaf967044df8aceec72f2f314406a60c952ceb5eaf122e43"
+    },
+    {
+      "name": "empty",
+      "owner_type": "client",
+      "owner_id": "0190a6b8-7c2d-7e11-8f3a-4b5c6d7e8f93",
+      "key_version": 2,
+      "key_hex": "2222222222222222222222222222222222222222222222222222222222222222",
+      "nonce_hex": "0c0b0a090807060504030201",
+      "context": "x",
+      "plaintext_utf8": "",
+      "aad": "kms1c.A256GCM.client.0190a6b8-7c2d-7e11-8f3a-4b5c6d7e8f93.2.x",
+      "expected_hex": "01000000020c0b0a0908070605040302013644df8528e5352a18580aa42ea9a7d8"
+    },
+    {
+      "name": "upper-case owner id",
+      "owner_type": "client",
+      "owner_id": "0190A6B8-7C2D-7E11-8F3A-4B5C6D7E8F90",
+      "key_version": 1,
+      "key_hex": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+      "nonce_hex": "000102030405060708090a0b",
+      "context": "analytics.words.term.4f2a",
+      "plaintext_utf8": "best running shoes",
+      "aad": "kms1c.A256GCM.client.0190a6b8-7c2d-7e11-8f3a-4b5c6d7e8f90.1.analytics.words.term.4f2a",
+      "expected_hex": "0100000001000102030405060708090a0b2567a56fe597b775e328f9ec919a1002e6a5f5cd54b2b83f9a81b59df707a32ec59d"
+    }
+  ]
+}

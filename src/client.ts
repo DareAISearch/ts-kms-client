@@ -1,5 +1,14 @@
-import { decryptWithKey, encryptWithKey } from './crypto.js';
-import { assertOwner, KEY_BYTES, parse, type Owner } from './format.js';
+import { decryptCompactWithKey, encryptCompactWithKey, parseCompact } from './compact.js';
+import { DecryptError, decryptWithKey, encryptWithKey } from './crypto.js';
+import {
+  DEFAULT_FINGERPRINT_PURPOSE,
+  deriveFingerprintKey,
+  FINGERPRINT_KEY_VERSION,
+  fingerprinterFromKey,
+  fingerprintInfo,
+  type Fingerprinter,
+} from './fingerprint.js';
+import { assertOwner, canonicalOwnerId, KEY_BYTES, parse, type Owner } from './format.js';
 
 // Talks to kms-service (docs/DESIGN.md): gets the key a value needs with the caller's iam token,
 // keeps it in memory for a few minutes, and encrypts or decrypts locally. Keys are never written to
@@ -50,8 +59,29 @@ export interface KmsClient {
   ensureKey(owner: Owner, businessId: string): Promise<void>;
   /** Encrypts a value with the owner's current key. */
   encrypt(owner: Owner, plaintext: string): Promise<string>;
-  /** Decrypts a value with the key version it names. */
+  /** Decrypts a value with the key version it names. Trusts the owner the value names; see decryptFor. */
   decrypt(value: string): Promise<string>;
+  /**
+   * Like decrypt, but only for the owner the caller expects: a value whose header names any other owner is
+   * refused with DecryptError before any key is fetched. Use it wherever the owner is known from the row.
+   */
+  decryptFor(owner: Owner, value: string): Promise<string>;
+  /**
+   * Encrypts bytes or a string (as UTF-8) into the compact binary format, about half the size of the text
+   * format. `context` says where the value lives (for example table, column and row id) and must be given
+   * again to decrypt.
+   */
+  encryptCompact(owner: Owner, plaintext: Uint8Array | string, context: string): Promise<Buffer>;
+  /** Decrypts a compact value; the owner and context must be the ones it was encrypted for. */
+  decryptCompact(owner: Owner, blob: Uint8Array, context: string): Promise<Buffer>;
+  /**
+   * A synchronous fingerprint function for the owner and purpose, derived from the owner's key version 1.
+   * The derived key is kept in memory like other keys; the returned function holds it while it is kept,
+   * so fetch a new one per job or request rather than keeping it for good.
+   */
+  fingerprinter(owner: Owner, purpose?: string): Promise<Fingerprinter>;
+  /** One fingerprint (16 bytes); a convenience over fingerprinter. */
+  fingerprint(owner: Owner, value: string, purpose?: string): Promise<Buffer>;
   /**
    * Starts destroying the owner's key: it is locked at once (nothing more can be decrypted) and destroyed for good
    * after kms-service's cancellation window. Asking again keeps the original date. Needs `can_destroy`.
@@ -61,7 +91,10 @@ export interface KmsClient {
   cancelDestroy(owner: Owner): Promise<KeyStatus>;
   /** The key's state. */
   status(owner: Owner): Promise<KeyStatus>;
-  /** Drops the owner's keys from memory (for example after a deletion request). */
+  /**
+   * Drops the owner's keys, including derived fingerprint keys, from memory (for example after a deletion
+   * request). A key request still out when this runs returns to its caller but is not cached.
+   */
   forget(owner: Owner): void;
 }
 
@@ -79,8 +112,10 @@ interface KeyResponse {
   key: string;
 }
 
+// Lower-cased like the crypto (canonicalOwnerId), so forget() with any spelling of an owner's uuid drops
+// every key cached for it.
 function ownerKey(owner: Owner): string {
-  return `${owner.type}:${owner.id}`;
+  return `${owner.type}:${canonicalOwnerId(owner.id)}`;
 }
 
 export function createKmsClient(options: KmsClientOptions): KmsClient {
@@ -94,6 +129,12 @@ export function createKmsClient(options: KmsClientOptions): KmsClient {
   const cache = new Map<string, CachedKey>();
   // One request per key at a time, however many callers ask at once.
   const inFlight = new Map<string, Promise<CachedKey>>();
+  // "client:<id>#<purpose>" -> fingerprinter derived from key version 1, kept as long as a key.
+  const fingerprinters = new Map<string, { fingerprinter: Fingerprinter; expiresAt: number }>();
+  // "client:<id>" -> how many times forget() ran for the owner. A key request that started before a forget()
+  // must not put its key back in memory when it finishes; it compares this number before caching.
+  const generations = new Map<string, number>();
+  const generation = (owner: Owner) => generations.get(ownerKey(owner)) ?? 0;
 
   async function request(method: 'GET' | 'POST', path: string, body?: unknown): Promise<Response> {
     let response: Response;
@@ -142,9 +183,34 @@ export function createKmsClient(options: KmsClientOptions): KmsClient {
 
   function forget(owner: Owner): void {
     const prefix = ownerKey(owner);
+    generations.set(prefix, generation(owner) + 1);
     for (const id of cache.keys()) {
       if (id === prefix || id.startsWith(`${prefix}#`)) cache.delete(id);
     }
+    for (const id of fingerprinters.keys()) {
+      if (id.startsWith(`${prefix}#`)) fingerprinters.delete(id);
+    }
+    // Later callers start a new request rather than joining one that began before the forget.
+    for (const id of inFlight.keys()) {
+      if (id === prefix || id.startsWith(`${prefix}#`)) inFlight.delete(id);
+    }
+  }
+
+  async function getFingerprinter(owner: Owner, purpose: string): Promise<Fingerprinter> {
+    // Checks the owner and purpose before anything is fetched.
+    fingerprintInfo(owner, purpose);
+    const id = `${ownerKey(owner)}#${purpose}`;
+    const cached = fingerprinters.get(id);
+    if (cached && cached.expiresAt > now()) return cached.fingerprinter;
+    const startedAt = generation(owner);
+    // Always version 1, never the current key: fingerprints must not change when the key rotates.
+    const source = await getKey(owner, FINGERPRINT_KEY_VERSION);
+    const fingerprinter = fingerprinterFromKey(deriveFingerprintKey(source.key, owner, purpose));
+    // Not cached if forget() ran meanwhile, and never kept longer than the key it came from.
+    if (generation(owner) === startedAt) {
+      fingerprinters.set(id, { fingerprinter, expiresAt: source.expiresAt });
+    }
+    return fingerprinter;
   }
 
   const keyPath = (owner: Owner) => `/v1/keys/${owner.type}/${encodeURIComponent(owner.id)}`;
@@ -181,14 +247,20 @@ export function createKmsClient(options: KmsClientOptions): KmsClient {
     if (cached && cached.expiresAt > now()) return cached;
     const pending = inFlight.get(id);
     if (pending) return pending;
-    const promise = fetchKey(owner, version)
+    const startedAt = generation(owner);
+    const promise: Promise<CachedKey> = fetchKey(owner, version)
       .then((fetched) => {
+        // A forget() while the request was out wins: the caller gets the key, but it is not kept.
+        if (generation(owner) !== startedAt) return fetched;
         cache.set(id, fetched);
         // The current key is also the key for its own version.
         if (version === undefined) cache.set(`${ownerKey(owner)}#${fetched.version}`, fetched);
         return fetched;
       })
-      .finally(() => inFlight.delete(id));
+      .finally(() => {
+        // Only remove our own entry; forget() may have let a newer request take the slot.
+        if (inFlight.get(id) === promise) inFlight.delete(id);
+      });
     inFlight.set(id, promise);
     return promise;
   }
@@ -213,6 +285,42 @@ export function createKmsClient(options: KmsClientOptions): KmsClient {
       const parsed = parse(value);
       const { key } = await getKey(parsed.owner, parsed.keyVersion);
       return decryptWithKey(key, parsed);
+    },
+
+    async decryptFor(owner, value) {
+      assertOwner(owner);
+      const parsed = parse(value);
+      // The header is authenticated, but only against the key it names, so a value copied from another
+      // owner's row would decrypt with that owner's key. Refuse it before fetching anything.
+      if (
+        parsed.owner.type !== owner.type ||
+        canonicalOwnerId(parsed.owner.id) !== canonicalOwnerId(owner.id)
+      ) {
+        throw new DecryptError();
+      }
+      const { key } = await getKey(parsed.owner, parsed.keyVersion);
+      return decryptWithKey(key, parsed);
+    },
+
+    async encryptCompact(owner, plaintext, context) {
+      assertOwner(owner);
+      const { key, version } = await getKey(owner);
+      return encryptCompactWithKey(key, { owner, keyVersion: version }, plaintext, context);
+    },
+
+    async decryptCompact(owner, blob, context) {
+      assertOwner(owner);
+      const { keyVersion } = parseCompact(blob);
+      const { key } = await getKey(owner, keyVersion);
+      return decryptCompactWithKey(key, owner, blob, context);
+    },
+
+    fingerprinter(owner, purpose = DEFAULT_FINGERPRINT_PURPOSE) {
+      return getFingerprinter(owner, purpose);
+    },
+
+    async fingerprint(owner, value, purpose = DEFAULT_FINGERPRINT_PURPOSE) {
+      return (await getFingerprinter(owner, purpose))(value);
     },
 
     async destroy(owner, reason) {

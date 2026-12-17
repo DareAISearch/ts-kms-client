@@ -1,0 +1,126 @@
+{
+  "description": "Shared test vectors for keyed fingerprints (ts-kms-client and py-kms-client). derived_key = HKDF-SHA256(IKM = owner key version 1, salt, info, 32 bytes); fingerprint = first 16 bytes of HMAC-SHA256(derived_key, UTF-8 value). Values are hashed exactly as given; normalisation is the caller's. Computed independently of the libraries with Node crypto; never regenerate them with a library. The owner id is lower-cased before it goes into the HKDF info, so every spelling of the same uuid gives the same key and fingerprints (see the 'upper-case owner id' vector). Strings in rejected_values are not well-formed Unicode (lone surrogates) and must be refused, not hashed.",
+  "vectors": [
+    {
+      "name": "ascii term",
+      "owner_type": "client",
+      "owner_id": "0190a6b8-7c2d-7e11-8f3a-4b5c6d7e8f90",
+      "purpose": "words-v1",
+      "key_v1_hex": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+      "hkdf_salt": "kms1.fingerprint.salt",
+      "hkdf_info": "kms1.HMAC-SHA256.client.0190a6b8-7c2d-7e11-8f3a-4b5c6d7e8f90.1.words-v1",
+      "derived_key_hex": "40e62d0110c817f061e158e7291ae9860102941596038b8446e059748f3d9ee7",
+      "values": [
+        {
+          "value": "best running shoes",
+          "fingerprint_hex": "26a1a2fcc22aab9c1f140ab1ee7b5b6c",
+          "fingerprint_uuid": "26a1a2fc-c22a-ab9c-1f14-0ab1ee7b5b6c"
+        },
+        {
+          "value": "example co",
+          "fingerprint_hex": "142ecbc65938fb185d067f716f32afaa",
+          "fingerprint_uuid": "142ecbc6-5938-fb18-5d06-7f716f32afaa"
+        },
+        {
+          "value": "https://example.com/products/shoes?size=9",
+          "fingerprint_hex": "43838aaba2bfc901b752c3f31a018502",
+          "fingerprint_uuid": "43838aab-a2bf-c901-b752-c3f31a018502"
+        },
+        {
+          "value": "Example Co Shoes",
+          "fingerprint_hex": "0d611a64707fa8f8bdce998aaed430b6",
+          "fingerprint_uuid": "0d611a64-707f-a8f8-bdce-998aaed430b6"
+        },
+        {
+          "value": "",
+          "fingerprint_hex": "7a2429151b5391632e6a7da100c088de",
+          "fingerprint_uuid": "7a242915-1b53-9163-2e6a-7da100c088de"
+        }
+      ]
+    },
+    {
+      "name": "unicode",
+      "owner_type": "client",
+      "owner_id": "0190a6b8-7c2d-7e11-8f3a-4b5c6d7e8f91",
+      "purpose": "words-v1",
+      "key_v1_hex": "ffeeddccbbaa99887766554433221100ffeeddccbbaa99887766554433221100",
+      "hkdf_salt": "kms1.fingerprint.salt",
+      "hkdf_info": "kms1.HMAC-SHA256.client.0190a6b8-7c2d-7e11-8f3a-4b5c6d7e8f91.1.words-v1",
+      "derived_key_hex": "a640e3140b0efd817f87f6795aa257fe3c42cd51f2bdeddd33da8a25f52aa00d",
+      "values": [
+        {
+          "value": "जूते ऑनलाइन",
+          "fingerprint_hex": "0226a92910dec17a91a87273a241988a",
+          "fingerprint_uuid": "0226a929-10de-c17a-91a8-7273a241988a"
+        },
+        {
+          "value": "café crème",
+          "fingerprint_hex": "6cb96f573b091398f5db019229584f39",
+          "fingerprint_uuid": "6cb96f57-3b09-1398-f5db-019229584f39"
+        },
+        {
+          "value": "₹500 के जूते",
+          "fingerprint_hex": "c82a4bc356de3a25734409eb2fc17b48",
+          "fingerprint_uuid": "c82a4bc3-56de-3a25-7344-09eb2fc17b48"
+        }
+      ]
+    },
+    {
+      "name": "other purpose",
+      "owner_type": "client",
+      "owner_id": "0190a6b8-7c2d-7e11-8f3a-4b5c6d7e8f90",
+      "purpose": "urls-v1",
+      "key_v1_hex": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+      "hkdf_salt": "kms1.fingerprint.salt",
+      "hkdf_info": "kms1.HMAC-SHA256.client.0190a6b8-7c2d-7e11-8f3a-4b5c6d7e8f90.1.urls-v1",
+      "derived_key_hex": "b5f61d8acb109afd0603bf9974fe9c251445136b7a94a9dda7e27c59a5e9184c",
+      "values": [
+        {
+          "value": "best running shoes",
+          "fingerprint_hex": "0658f5e360157a73f66eebc0de4b3bbf",
+          "fingerprint_uuid": "0658f5e3-6015-7a73-f66e-ebc0de4b3bbf"
+        }
+      ]
+    },
+    {
+      "name": "person owner",
+      "owner_type": "person",
+      "owner_id": "0190a6b8-7c2d-7e11-8f3a-4b5c6d7e8f92",
+      "purpose": "words-v1",
+      "key_v1_hex": "1111111111111111111111111111111111111111111111111111111111111111",
+      "hkdf_salt": "kms1.fingerprint.salt",
+      "hkdf_info": "kms1.HMAC-SHA256.person.0190a6b8-7c2d-7e11-8f3a-4b5c6d7e8f92.1.words-v1",
+      "derived_key_hex": "a60816097db49d9b226fe92c0761299cb619a86bea92e4a955c69efb025d8f68",
+      "values": [
+        {
+          "value": "priya@example.com",
+          "fingerprint_hex": "91bd8c76448b6d2caa1cfea26547842e",
+          "fingerprint_uuid": "91bd8c76-448b-6d2c-aa1c-fea26547842e"
+        }
+      ]
+    },
+    {
+      "name": "upper-case owner id",
+      "owner_type": "client",
+      "owner_id": "0190A6B8-7C2D-7E11-8F3A-4B5C6D7E8F90",
+      "purpose": "words-v1",
+      "key_v1_hex": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+      "hkdf_salt": "kms1.fingerprint.salt",
+      "hkdf_info": "kms1.HMAC-SHA256.client.0190a6b8-7c2d-7e11-8f3a-4b5c6d7e8f90.1.words-v1",
+      "derived_key_hex": "40e62d0110c817f061e158e7291ae9860102941596038b8446e059748f3d9ee7",
+      "values": [
+        {
+          "value": "best running shoes",
+          "fingerprint_hex": "26a1a2fcc22aab9c1f140ab1ee7b5b6c",
+          "fingerprint_uuid": "26a1a2fc-c22a-ab9c-1f14-0ab1ee7b5b6c"
+        },
+        {
+          "value": "example co",
+          "fingerprint_hex": "142ecbc65938fb185d067f716f32afaa",
+          "fingerprint_uuid": "142ecbc6-5938-fb18-5d06-7f716f32afaa"
+        }
+      ]
+    }
+  ],
+  "rejected_values": ["\ud800", "\udfff", "abc\ud83d"]
+}
